@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ASCII Cam</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #111;
+    color: #ccc;
+    font-family: system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #controls {
+    display: flex;
+    gap: 1rem;
+    padding: 0.5rem 1rem;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  #controls label { cursor: pointer; user-select: none; }
+  #controls button {
+    background: #333;
+    color: #ccc;
+    border: 1px solid #555;
+    padding: 0.3rem 0.8rem;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.9rem;
+  }
+  #controls button:hover { background: #444; }
+  #ascii {
+    flex: 1;
+    width: 100%;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #ascii pre {
+    line-height: 1;
+    letter-spacing: 0.05em;
+    font-size: 16px;
+    white-space: pre;
+    font-family: "Courier New", monospace;
+  }
+  #start-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    gap: 1rem;
+  }
+  #start-screen button {
+    font-size: 1.2rem;
+    padding: 0.6rem 1.5rem;
+    background: #2a6;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  #start-screen button:hover { background: #3b7; }
+  video { display: none; }
+  canvas { display: none; }
+</style>
+</head>
+<body>
+
+<div id="start-screen">
+  <h1>ASCII Cam</h1>
+  <p>Renders your webcam as ASCII art</p>
+  <button id="start-btn">Start Camera</button>
+</div>
+
+<div id="controls" style="display:none">
+  <label><input type="checkbox" id="invert-toggle"> Invert</label>
+  <label>Size: <input type="range" id="font-size" min="8" max="20" value="16"></label>
+</div>
+
+<div id="ascii" style="display:none">
+  <pre id="output"></pre>
+</div>
+
+<video id="video" autoplay playsinline></video>
+<canvas id="canvas"></canvas>
+
+<script>
+const RAMP = " `.-':_,^=;><+!rc*/z?sLTv)J7(|Fi{C}fI31tlu[neoZ5Yxjya]2ESwqkP6h9d4VpOGbUAKXHm8RD#$Bg0MNWQ%&@";
+const RAMP_LEN = RAMP.length;
+
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d", { willReadFrequently: true });
+const output = document.getElementById("output");
+const invertToggle = document.getElementById("invert-toggle");
+const fontSizeSlider = document.getElementById("font-size");
+
+let running = false;
+
+document.getElementById("start-btn").addEventListener("click", async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }
+    });
+    video.srcObject = stream;
+    await video.play();
+
+    document.getElementById("start-screen").style.display = "none";
+    document.getElementById("controls").style.display = "flex";
+    document.getElementById("ascii").style.display = "flex";
+
+    running = true;
+    requestAnimationFrame(renderLoop);
+  } catch (e) {
+    alert("Camera access denied: " + e.message);
+  }
+});
+
+fontSizeSlider.addEventListener("input", () => {
+  output.style.fontSize = fontSizeSlider.value + "px";
+});
+
+function computeDimensions() {
+  const fontSize = parseInt(fontSizeSlider.value);
+  const charWidth = fontSize * 0.6;
+  const charHeight = fontSize;
+  const container = document.getElementById("ascii");
+  const cols = Math.floor(container.clientWidth / charWidth);
+  const rows = Math.floor(container.clientHeight / charHeight);
+  return { cols, rows };
+}
+
+function renderLoop() {
+  if (!running) return;
+
+  const { cols, rows } = computeDimensions();
+  if (cols < 1 || rows < 1) {
+    requestAnimationFrame(renderLoop);
+    return;
+  }
+
+  canvas.width = cols;
+  canvas.height = rows;
+
+  ctx.save();
+  ctx.scale(-1, 1);
+  ctx.drawImage(video, -cols, 0, cols, rows);
+  ctx.restore();
+
+  const imageData = ctx.getImageData(0, 0, cols, rows);
+  const data = imageData.data;
+  const invert = invertToggle.checked;
+
+  const result = renderColor(data, cols, rows, invert);
+
+  output.innerHTML = result;
+  requestAnimationFrame(renderLoop);
+}
+
+function brightness(r, g, b) {
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+function renderColor(data, cols, rows, invert) {
+  const lines = [];
+  for (let y = 0; y < rows; y++) {
+    let line = "";
+    for (let x = 0; x < cols; x++) {
+      const i = (y * cols + x) * 4;
+      const r = data[i], g = data[i + 1], bl = data[i + 2];
+      let b = brightness(r, g, bl);
+      if (invert) b = 255 - b;
+      const idx = Math.min(Math.floor(b * RAMP_LEN / 256), RAMP_LEN - 1);
+      const ch = RAMP[idx] === " " ? "&nbsp;" : RAMP[idx] === "<" ? "&lt;" : RAMP[idx] === ">" ? "&gt;" : RAMP[idx] === "&" ? "&amp;" : RAMP[idx];
+      line += `<span style="color:rgb(${r},${g},${bl})">${ch}</span>`;
+    }
+    lines.push(line);
+  }
+  return lines.join("\n");
+}
+</script>
+</body>
+</html>
